@@ -19,8 +19,11 @@ package com.android.systemui.qs.tiles;
 import android.content.Intent;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.SystemProperties;
+import android.os.RemoteException;
+import android.os.ServiceManager;
+import android.os.ServiceSpecificException;
 import android.service.quicksettings.Tile;
+import android.util.Log;
 
 import androidx.annotation.Nullable;
 
@@ -40,13 +43,15 @@ import com.android.systemui.res.R;
 
 import org.lineageos.internal.logging.LineageMetricsLogger;
 
+import vendor.blackberry.touchkeypad.ITouchKeypad;
+
 import javax.inject.Inject;
 
 public class TouchKeypadTile extends QSTileImpl<BooleanState> {
 
     public static final String TILE_SPEC = "touchkeypad";
 
-    private static final String PROP_DISABLED = "persist.vendor.touchkeypad.disabled";
+    private ITouchKeypad mTouchKeypad;
 
     @Inject
     public TouchKeypadTile(
@@ -62,15 +67,34 @@ public class TouchKeypadTile extends QSTileImpl<BooleanState> {
     ) {
         super(host, uiEventLogger, backgroundLooper, mainHandler, falsingManager, metricsLogger,
                 statusBarStateController, activityStarter, qsLogger);
+        mTouchKeypad = getTouchKeypad();
+        if (mTouchKeypad == null) {
+            return;
+        }
     }
 
-    private boolean isEnabled() {
-        return !"1".equals(SystemProperties.get(PROP_DISABLED, "0"));
+    @Override
+    public void refreshState() {
+        updateTouchKeypadState();
+
+        super.refreshState();
+    }
+
+    private void updateTouchKeypadState() {
+        if (!isAvailable()) {
+            return;
+        }
     }
 
     @Override
     public boolean isAvailable() {
-        return true;
+        try {
+            // Will throw NPE or some other exception if HAL is either missing or broken.
+            mTouchKeypad.isEnabled();
+            return true;
+        } catch (Exception ex) {
+            return false;
+        }
     }
 
     @Override
@@ -82,9 +106,12 @@ public class TouchKeypadTile extends QSTileImpl<BooleanState> {
 
     @Override
     public void handleClick(@Nullable Expandable expandable) {
-        boolean newEnabled = !isEnabled();
-        SystemProperties.set(PROP_DISABLED, newEnabled ? "0" : "1");
-        refreshState();
+        try {
+            mTouchKeypad.setEnabled(!mTouchKeypad.isEnabled());
+            refreshState();
+        } catch (Exception ex) {
+            ex.printStackTrace();
+        }
     }
 
     @Override
@@ -99,10 +126,22 @@ public class TouchKeypadTile extends QSTileImpl<BooleanState> {
 
     @Override
     protected void handleUpdateState(BooleanState state, Object arg) {
+        if (!isAvailable()) {
+            return;
+        }
+
         state.icon = ResourceIcon.get(R.drawable.ic_qs_touchkeypad);
         state.hasLongClickEffect = false;
-        state.value = isEnabled();
-        state.state = state.value ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE;
+        try {
+            state.value = mTouchKeypad.isEnabled();
+            if (state.value != true)
+                state.state = Tile.STATE_INACTIVE;
+            else
+                state.state = Tile.STATE_ACTIVE;
+        } catch (Exception ex) {
+            state.value = false;
+            ex.printStackTrace();
+        }
         state.label = mContext.getString(R.string.quick_settings_touchkeypad_label);
     }
 
@@ -113,5 +152,17 @@ public class TouchKeypadTile extends QSTileImpl<BooleanState> {
 
     @Override
     public void handleSetListening(boolean listening) {
+    }
+
+    private synchronized ITouchKeypad getTouchKeypad() {
+        final String fqName = ITouchKeypad.DESCRIPTOR + "/default";
+
+        try {
+            return ITouchKeypad.Stub.asInterface(ServiceManager.getService(fqName));
+        } catch (Exception e) {
+            // Handle both RemoteException and ServiceNotFoundException
+            Log.e(TAG, "Failed to get TouchKeypad service", e);
+            return null;
+        }
     }
 }
