@@ -31,6 +31,9 @@ import com.android.systemui.qs.tiles.VpnTile
 import com.android.systemui.qs.tiles.TouchKeypadTile
 import com.android.systemui.qs.tiles.WifiTile
 
+// BlackBerry
+import com.android.systemui.qs.tiles.TouchKeypadTile
+
 import dagger.Binds
 import dagger.Module
 import dagger.multibindings.IntoMap
@@ -115,4 +118,10 @@ interface LineageModule {
     @IntoMap
     @StringKey(WifiTile.TILE_SPEC)
     fun bindWifiTile(wifiTile: WifiTile): QSTileImpl<*>
+
+    /** Inject TouchKeypadTile into tileMap in QSModule */
+    @Binds
+    @IntoMap
+    @StringKey(TouchKeypadTile.TILE_SPEC)
+    fun bindTouchKeypadTile(touchKeypadTile: TouchKeypadTile): QSTileImpl<*>
 }
