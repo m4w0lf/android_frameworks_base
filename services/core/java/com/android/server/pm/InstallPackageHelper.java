@@ -1607,6 +1607,10 @@ final class InstallPackageHelper {
 
         String pkgName = parsedPackage.getPackageName();
         request.setName(pkgName);
+        if (mPm.isPackageDeviceAdmin(pkgName, request.getUserId()) && onExternal) {
+            throw new PrepareFailure(INSTALL_FAILED_INVALID_INSTALL_LOCATION,
+                    "Device Admin can only be installed on internal storage.");
+        }
         if (parsedPackage.isTestOnly()) {
             if ((installFlags & PackageManager.INSTALL_ALLOW_TEST) == 0) {
                 throw new PrepareFailure(INSTALL_FAILED_TEST_ONLY,
@@ -1727,24 +1731,48 @@ final class InstallPackageHelper {
                 }
             }
 
-            // Static shared libs have same package with different versions where
-            // we internally use a synthetic package name to allow multiple versions
-            // of the same package, therefore we need to compare signatures against
-            // the package setting for the latest library version.
+            // TODO(b/565790848): Remove this check once static shared libs can use unique declaring
+            // package names.
             if (parsedPackage.isStaticSharedLibrary()) {
-                SharedLibraryInfo libraryInfo =
-                        mSharedLibraries.getLatestStaticSharedLibraVersion(parsedPackage);
-                if (libraryInfo != null) {
-                    signatureCheckPs = mPm.mSettings.getPackageLPr(libraryInfo.getPackageName());
-                }
-            } else {
-                // To prevent a new package from being installed if its package name is
-                // already in use by an existing static library on the system.
                 WatchedLongSparseArray<SharedLibraryInfo> libraryInfos =
-                        mSharedLibraries.getStaticLibraryInfos(parsedPackage.getPackageName());
+                        mSharedLibraries.getSharedLibraryInfos(
+                                parsedPackage.getStaticSharedLibraryName());
                 if (libraryInfos != null && libraryInfos.size() > 0) {
+                    SharedLibraryInfo anyStaticLib = libraryInfos.valueAt(0);
+                    if (anyStaticLib.isStatic() && !anyStaticLib.getDeclaringPackage()
+                            .getPackageName().equals(parsedPackage.getManifestPackageName())) {
+                        throw new PrepareFailure(INSTALL_FAILED_DUPLICATE_PACKAGE,
+                                "The static library being installed has a different declaring"
+                                        + " package than existing static library with the same"
+                                        + " name");
+                    }
+                }
+            }
+
+            // To prevent a new package from being installed if its package name is
+            // already in use by an existing static library on the system.
+            final WatchedLongSparseArray<SharedLibraryInfo> staticLibInfos =
+                    mSharedLibraries.getStaticLibraryInfos(parsedPackage.getPackageName());
+            if (staticLibInfos != null && staticLibInfos.size() > 0) {
+                SharedLibraryInfo anyStaticLib = staticLibInfos.valueAt(0);
+                if (!parsedPackage.isStaticSharedLibrary()) {
                     throw new PrepareFailure(INSTALL_FAILED_DUPLICATE_PACKAGE,
-                            "The package name is same as an existing shared libs");
+                            "The package name is same as an existing static library");
+                }
+                if (!anyStaticLib.getName().equals(
+                        parsedPackage.getStaticSharedLibraryName())) {
+                    throw new PrepareFailure(INSTALL_FAILED_DUPLICATE_PACKAGE,
+                            "The static library being installed has a different name than existing"
+                                    + " static library with the same package name");
+                }
+
+                // Static shared libs have same package with different versions where
+                // we internally use a synthetic package name to allow multiple versions
+                // of the same package, therefore we need to compare signatures against
+                // the package setting for the latest library version.
+                if (signatureCheckPs == null) {
+                    signatureCheckPs = mSharedLibraries.getStaticSharedLibLatestVersionSetting(
+                            request);
                 }
             }
 
@@ -3136,26 +3164,19 @@ final class InstallPackageHelper {
                 mPm.notifyPackageChanged(packageName, request.getAppId());
             }
 
-            // Set the OP_ACCESS_RESTRICTED_SETTINGS op, which is used by ECM (see {@link
-            // EnhancedConfirmationManager}) as a persistent state denoting whether an app is
-            // currently guarded by ECM, not guarded by ECM or (in Android V+) that this should
-            // be decided later. In Android B, the op's default mode was updated to the
-            // "should be decided later" case, and so this step is now unnecessary.
-            if (!android.permission.flags.Flags.enhancedConfirmationModeApisEnabled()
-                    || !android.security.Flags.extendEcmToAllSettings()) {
-                // Apply restricted settings on potentially dangerous packages. Needs to happen
-                // after appOpsManager is notified of the new package
-                if (request.getPackageSource() == PackageInstaller.PACKAGE_SOURCE_LOCAL_FILE
-                        || request.getPackageSource()
-                        == PackageInstaller.PACKAGE_SOURCE_DOWNLOADED_FILE) {
-                    final int appId = request.getAppId();
-                    mPm.mHandler.post(() -> {
-                        for (int userId : firstUserIds) {
-                            // MODE_ERRORED means that the app is explicitly guarded
-                            setAccessRestrictedSettingsMode(packageName, appId, userId,
-                                    AppOpsManager.MODE_ERRORED);
-                        }
-                    });
+            // Apply restricted settings on potentially dangerous packages. Needs to happen
+            // after appOpsManager is notified of the new package
+            if (request.getPackageSource() == PackageInstaller.PACKAGE_SOURCE_LOCAL_FILE
+                    || request.getPackageSource()
+                    == PackageInstaller.PACKAGE_SOURCE_DOWNLOADED_FILE) {
+                final int appId = request.getAppId();
+                Slog.i(TAG, "PackageSource is local file or downloaded file");
+                for (int userId : firstUserIds) {
+                    // MODE_ERRORED means that the app is explicitly guarded
+                    Slog.i(TAG, "Set OP_ACCESS_RESTRICTED_SETTINGS to MODE_ERRORED for user  "
+                                    + userId);
+                    setAccessRestrictedSettingsMode(packageName, appId, userId,
+                            AppOpsManager.MODE_ERRORED);
                 }
             }
 
