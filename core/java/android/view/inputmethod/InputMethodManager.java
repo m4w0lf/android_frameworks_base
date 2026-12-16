@@ -4355,9 +4355,10 @@ public final class InputMethodManager {
                 if (event instanceof KeyEvent) {
                     KeyEvent keyEvent = (KeyEvent)event;
                     if (keyEvent.getRepeatCount() == 0) {
+                        // 4 (default) = no shortcut: keys such as SYM go to the IME
                         int mode = Settings.Secure.getInt(
                                 mCurRootView.mContext.getContentResolver(),
-                                Settings.Secure.IME_SWITCHER_SHORTCUT, 0);
+                                Settings.Secure.IME_SWITCHER_SHORTCUT, 4);
                         boolean isImeSwitchKey;
                         switch (mode) {
                             case 1:
@@ -4372,6 +4373,9 @@ public final class InputMethodManager {
                                 isImeSwitchKey = keyEvent.getKeyCode() == KeyEvent.KEYCODE_CTRL_LEFT
                                         || keyEvent.getKeyCode() == KeyEvent.KEYCODE_CTRL_RIGHT
                                         || keyEvent.getKeyCode() == KeyEvent.KEYCODE_FUNCTION;
+                                break;
+                            case 4:
+                                isImeSwitchKey = false;
                                 break;
                             default:
                                 isImeSwitchKey = keyEvent.getKeyCode() == KeyEvent.KEYCODE_SYM;
